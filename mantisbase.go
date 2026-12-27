@@ -345,10 +345,153 @@ func (c *Client) CreateMultipart(ctx context.Context, entity string, fields map[
 	return env.Data, nil
 }
 
+func (c *Client) GetFullList(ctx context.Context, entity string, opts ListOptions) ([]map[string]any, error) {
+	items := []map[string]any{}
+	after := opts.After
+	for {
+		pageOpts := opts
+		pageOpts.After = after
+		if pageOpts.Limit == 0 {
+			pageOpts.Limit = 100
+		}
+		page, err := c.List(ctx, entity, pageOpts)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, page.Items...)
+		if !page.HasMore || page.Cursor == nil || *page.Cursor == "" {
+			break
+		}
+		after = *page.Cursor
+	}
+	return items, nil
+}
+
 func (c *Client) BatchCreate(ctx context.Context, entity string, records any) (any, error) {
 	var out any
 	err := c.Send(ctx, http.MethodPost, "/batch/entities/"+entity, nil, records, &out, false)
 	return out, err
+}
+
+func (c *Client) BatchUpdate(ctx context.Context, entity string, records any) (any, error) {
+	var out any
+	err := c.Send(ctx, http.MethodPatch, "/batch/entities/"+entity, nil, records, &out, false)
+	return out, err
+}
+
+func (c *Client) BatchDelete(ctx context.Context, entity string, ids any) (any, error) {
+	var out any
+	err := c.Send(ctx, http.MethodDelete, "/batch/entities/"+entity, nil, ids, &out, false)
+	return out, err
+}
+
+func (c *Client) UpdateMultipart(ctx context.Context, entity, id string, fields map[string]string, files map[string][]byte) (map[string]any, error) {
+	return c.sendMultipart(ctx, http.MethodPatch, "/entities/"+entity+"/"+id, fields, files)
+}
+
+func (c *Client) sendMultipart(ctx context.Context, method, path string, fields map[string]string, files map[string][]byte) (map[string]any, error) {
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	for k, v := range fields {
+		_ = w.WriteField(k, v)
+	}
+	for name, content := range files {
+		fw, err := w.CreateFormFile(name, name)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := fw.Write(content); err != nil {
+			return nil, err
+		}
+	}
+	_ = w.Close()
+	u := c.apiURL(path)
+	req, err := http.NewRequestWithContext(ctx, method, u, &buf)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	if tok := c.Token(); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 300 {
+		return nil, &APIError{URL: u, Status: resp.StatusCode, Response: string(data)}
+	}
+	var env struct {
+		Data map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(data, &env); err != nil {
+		return nil, err
+	}
+	return env.Data, nil
+}
+
+func (c *Client) FileURL(entity, filename string) string {
+	return c.apiURL("/files/" + url.PathEscape(entity) + "/" + url.PathEscape(filename))
+}
+
+func (c *Client) GetFile(ctx context.Context, entity, filename string) ([]byte, error) {
+	return c.getBytes(ctx, "/files/"+entity+"/"+filename)
+}
+
+func (c *Client) PatchFileRules(ctx context.Context, entity, filename string, body any) (any, error) {
+	var out any
+	err := c.Send(ctx, http.MethodPatch, "/files/"+entity+"/"+filename, nil, body, &out, false)
+	return out, err
+}
+
+func (c *Client) ListCustomFiles(ctx context.Context) (any, error) {
+	var out any
+	err := c.Send(ctx, http.MethodGet, "/files", nil, nil, &out, false)
+	return out, err
+}
+
+func (c *Client) UploadCustomFile(ctx context.Context, filename string, content []byte) (map[string]any, error) {
+	return c.sendMultipart(ctx, http.MethodPost, "/files", nil, map[string][]byte{"file": content})
+}
+
+func (c *Client) GetCustomFile(ctx context.Context, file string) ([]byte, error) {
+	return c.getBytes(ctx, "/files/@scripts/"+file)
+}
+
+func (c *Client) PatchCustomFile(ctx context.Context, file string, body any) (any, error) {
+	var out any
+	err := c.Send(ctx, http.MethodPatch, "/files/@scripts/"+file, nil, body, &out, false)
+	return out, err
+}
+
+func (c *Client) DeleteCustomFile(ctx context.Context, file string) error {
+	return c.Send(ctx, http.MethodDelete, "/files/@scripts/"+file, nil, nil, nil, false)
+}
+
+func (c *Client) getBytes(ctx context.Context, path string) ([]byte, error) {
+	u := c.apiURL(path)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	if tok := c.Token(); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, &APIError{URL: u, Status: resp.StatusCode, Response: string(data), Message: fmt.Sprintf("status %d", resp.StatusCode)}
+	}
+	return data, nil
 }
 
 func (c *Client) SubscribeSSE(ctx context.Context, topics string, onEvent func(event string, data []byte)) error {

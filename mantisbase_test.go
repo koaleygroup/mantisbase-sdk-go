@@ -222,3 +222,94 @@ func TestAuthHelpersAdminCRUDAndRefresh(t *testing.T) {
 	}
 	_ = fmt.Sprintf("%v", c)
 }
+
+func TestFullListBatchMultipartAndFiles(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/entities/posts", func(w http.ResponseWriter, r *http.Request) {
+		after := r.URL.Query().Get("after")
+		if after == "" {
+			cur := "c1"
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": 200, "data": map[string]any{"items": []any{map[string]any{"id": "1"}}, "items_count": 1, "limit": 1, "has_more": true, "cursor": cur}, "error": ""})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": 200, "data": map[string]any{"items": []any{map[string]any{"id": "2"}}, "items_count": 1, "limit": 1, "has_more": false, "cursor": nil}, "error": ""})
+	})
+	mux.HandleFunc("/api/v1/batch/entities/posts", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": 200, "data": map[string]any{"ok": true, "method": r.Method}, "error": ""})
+	})
+	mux.HandleFunc("/api/v1/entities/docs/1", func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.Header.Get("Content-Type"), "multipart/form-data") {
+			t.Errorf("expected multipart")
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": 200, "data": map[string]any{"id": "1", "attachment": "b.bin"}, "error": ""})
+	})
+	mux.HandleFunc("/api/v1/files/posts/a.bin", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch {
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": 200, "data": map[string]any{"ok": true}, "error": ""})
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = w.Write([]byte{0x00, 0x01, 'p'})
+	})
+	mux.HandleFunc("/api/v1/files/posts/missing", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(404)
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": 404, "data": map[string]any{}, "error": "missing"})
+	})
+	mux.HandleFunc("/api/v1/files", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": 200, "data": map[string]any{"files": []any{}}, "error": ""})
+	})
+	mux.HandleFunc("/api/v1/files/@scripts/note.bin", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte("note"))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": 200, "data": map[string]any{"ok": true}, "error": ""})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	c := New(srv.URL)
+	ctx := context.Background()
+	items, err := c.GetFullList(ctx, "posts", ListOptions{Limit: 1})
+	if err != nil || len(items) != 2 {
+		t.Fatalf("full list %v %#v", err, items)
+	}
+	if _, err := c.BatchUpdate(ctx, "posts", []map[string]any{{"id": "1", "title": "u"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.BatchDelete(ctx, "posts", []string{"1"}); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := c.UpdateMultipart(ctx, "docs", "1", map[string]string{"title": "u"}, map[string][]byte{"attachment": []byte("x")})
+	if err != nil || updated["attachment"] != "b.bin" {
+		t.Fatalf("multipart update %v %#v", err, updated)
+	}
+	if c.FileURL("posts", "a.bin") != srv.URL+"/api/v1/files/posts/a.bin" {
+		t.Fatalf("file url %s", c.FileURL("posts", "a.bin"))
+	}
+	body, err := c.GetFile(ctx, "posts", "a.bin")
+	if err != nil || len(body) != 3 || body[0] != 0x00 {
+		t.Fatalf("file get %v %#v", err, body)
+	}
+	if _, err := c.PatchFileRules(ctx, "posts", "a.bin", map[string]any{"get": map[string]string{"mode": "auth"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.ListCustomFiles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.UploadCustomFile(ctx, "note.bin", []byte("note")); err != nil {
+		t.Fatal(err)
+	}
+	custom, err := c.GetCustomFile(ctx, "note.bin")
+	if err != nil || string(custom) != "note" {
+		t.Fatalf("custom get %v %s", err, custom)
+	}
+	if _, err := c.PatchCustomFile(ctx, "note.bin", map[string]any{"get": map[string]string{"mode": "public"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.DeleteCustomFile(ctx, "note.bin"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.GetFile(ctx, "posts", "missing"); err == nil {
+		t.Fatal("expected 404")
+	}
+}
