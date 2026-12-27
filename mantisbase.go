@@ -714,6 +714,9 @@ func (c *Client) SubscribeSSE(ctx context.Context, topics string, onEvent func(e
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return &APIError{URL: u, Status: resp.StatusCode, Message: fmt.Sprintf("status %d", resp.StatusCode)}
+	}
 	buf := make([]byte, 0, 4096)
 	tmp := make([]byte, 1024)
 	event := "message"
