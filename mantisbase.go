@@ -411,6 +411,36 @@ func (c *Client) DisableEntityOAuth(ctx context.Context, body any) error {
 	return c.Send(ctx, http.MethodDelete, "/sys/oauth/entity-config", nil, body, nil, false)
 }
 
+func (c *Client) GetSettings(ctx context.Context) (map[string]any, error) {
+	var out map[string]any
+	err := c.Send(ctx, http.MethodGet, "/sys/settings/config", nil, nil, &out, false)
+	return out, err
+}
+
+func (c *Client) UpdateSettings(ctx context.Context, patch any) (map[string]any, error) {
+	var out map[string]any
+	err := c.Send(ctx, http.MethodPatch, "/sys/settings/config", nil, patch, &out, false)
+	return out, err
+}
+
+func (c *Client) GetSetting(ctx context.Context, key string) (any, error) {
+	cfg, err := c.GetSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return cfg[key], nil
+}
+
+func (c *Client) SetSetting(ctx context.Context, key string, value any) (map[string]any, error) {
+	return c.UpdateSettings(ctx, map[string]any{key: value})
+}
+
+func (c *Client) SmtpTest(ctx context.Context, email string) (any, error) {
+	var out any
+	err := c.Send(ctx, http.MethodPost, "/sys/settings/smtp/test", nil, map[string]string{"email": email}, &out, false)
+	return out, err
+}
+
 func (c *Client) CreateMultipart(ctx context.Context, entity string, fields map[string]string, files map[string][]byte) (map[string]any, error) {
 	var buf bytes.Buffer
 	w := multipart.NewWriter(&buf)

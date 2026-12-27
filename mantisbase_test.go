@@ -405,3 +405,57 @@ func TestSysWrappers(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSettings(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/sys/settings/config", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "" {
+			w.WriteHeader(401)
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": 401, "data": map[string]any{}, "error": "unauthorized"})
+			return
+		}
+		if r.Header.Get("Authorization") == "Bearer user" {
+			w.WriteHeader(403)
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": 403, "data": map[string]any{}, "error": "forbidden"})
+			return
+		}
+		if r.Method == http.MethodPatch {
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": 200, "data": map[string]any{"orgName": "Acme"}, "error": ""})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": 200, "data": map[string]any{"orgName": "Old", "smtp": map[string]any{"password": "********"}}, "error": ""})
+	})
+	mux.HandleFunc("/api/v1/sys/settings/smtp/test", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": 200, "data": map[string]any{"ok": true}, "error": ""})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	c := New(srv.URL)
+	ctx := context.Background()
+	if _, err := c.GetSettings(ctx); err == nil {
+		t.Fatal("expected 401")
+	}
+	c.SetToken("user")
+	if _, err := c.GetSettings(ctx); err == nil {
+		t.Fatal("expected 403")
+	}
+	c.SetToken("admin")
+	cfg, err := c.GetSettings(ctx)
+	if err != nil || cfg["orgName"] != "Old" {
+		t.Fatalf("get settings %v %#v", err, cfg)
+	}
+	val, err := c.GetSetting(ctx, "orgName")
+	if err != nil || val != "Old" {
+		t.Fatalf("get setting %v %#v", err, val)
+	}
+	updated, err := c.SetSetting(ctx, "orgName", "Acme")
+	if err != nil || updated["orgName"] != "Acme" {
+		t.Fatalf("set setting %v %#v", err, updated)
+	}
+	if _, err := c.UpdateSettings(ctx, map[string]any{"orgName": "Acme"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SmtpTest(ctx, "you@example.com"); err != nil {
+		t.Fatal(err)
+	}
+}
