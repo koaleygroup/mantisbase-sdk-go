@@ -3,6 +3,7 @@ package mantisbase
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -31,10 +32,11 @@ func (e *APIError) Error() string {
 
 // Client talks to a running MantisBase server over HTTP.
 type Client struct {
-	BaseURL    string
-	HTTPClient *http.Client
-	mu         sync.RWMutex
-	token      string
+	BaseURL     string
+	HTTPClient  *http.Client
+	mu          sync.RWMutex
+	token       string
+	refreshPath string
 }
 
 // New returns a client. Empty baseURL defaults to http://localhost:7070.
@@ -82,6 +84,9 @@ func (c *Client) Health(ctx context.Context) (map[string]any, error) {
 
 // Send performs an HTTP request. When raw is false, a {status,data,error} envelope is unwrapped.
 func (c *Client) Send(ctx context.Context, method, path string, query url.Values, body any, out any, raw bool) error {
+	if err := c.maybeRefresh(ctx, path); err != nil {
+		return err
+	}
 	u := c.apiURL(path)
 	if len(query) > 0 {
 		u += "?" + query.Encode()
@@ -170,6 +175,7 @@ func (c *Client) LoginAdmin(ctx context.Context, identity, password string) (map
 	if tok, _ := data["token"].(string); tok != "" {
 		c.SetToken(tok)
 	}
+	c.setRefreshPath("/sys/admins/refresh")
 	return data, nil
 }
 
@@ -182,6 +188,7 @@ func (c *Client) Login(ctx context.Context, entity, identity, password string) (
 	if tok, _ := data["token"].(string); tok != "" {
 		c.SetToken(tok)
 	}
+	c.setRefreshPath("/auth/" + entity + "/refresh")
 	return data, nil
 }
 
@@ -194,6 +201,7 @@ func (c *Client) Refresh(ctx context.Context, entity string) (map[string]any, er
 	if tok, _ := data["token"].(string); tok != "" {
 		c.SetToken(tok)
 	}
+	c.setRefreshPath("/auth/" + entity + "/refresh")
 	return data, nil
 }
 
@@ -388,4 +396,217 @@ func (c *Client) SubscribeSSE(ctx context.Context, topics string, onEvent func(e
 			return err
 		}
 	}
+}
+
+func (c *Client) setRefreshPath(path string) {
+	c.mu.Lock()
+	c.refreshPath = path
+	c.mu.Unlock()
+}
+
+func TokenExpiresSoon(token string, skew time.Duration) bool {
+	parts := strings.Split(token, ".")
+	if len(parts) < 2 {
+		return false
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		padded := parts[1] + strings.Repeat("=", (4-len(parts[1])%4)%4)
+		payload, err = base64.URLEncoding.DecodeString(padded)
+		if err != nil {
+			return false
+		}
+	}
+	var claims map[string]any
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return false
+	}
+	exp, ok := claims["exp"].(float64)
+	if !ok {
+		return false
+	}
+	return time.Until(time.Unix(int64(exp), 0)) < skew
+}
+
+func (c *Client) maybeRefresh(ctx context.Context, path string) error {
+	c.mu.RLock()
+	token := c.token
+	refreshPath := c.refreshPath
+	c.mu.RUnlock()
+	if token == "" || refreshPath == "" {
+		return nil
+	}
+	if strings.Contains(path, "/refresh") || strings.Contains(path, "/login") || strings.Contains(path, "/logout") {
+		return nil
+	}
+	if !TokenExpiresSoon(token, 30*time.Second) {
+		return nil
+	}
+	var data map[string]any
+	if err := c.Send(ctx, http.MethodPost, refreshPath, nil, nil, &data, false); err != nil {
+		return err
+	}
+	if tok, _ := data["token"].(string); tok != "" {
+		c.SetToken(tok)
+	}
+	return nil
+}
+
+func (c *Client) AuthMethods(ctx context.Context, entity string) (map[string]any, error) {
+	var data map[string]any
+	err := c.Send(ctx, http.MethodGet, "/auth/"+entity+"/methods", nil, nil, &data, false)
+	return data, err
+}
+
+func (c *Client) RequestOTP(ctx context.Context, entity, email string) (map[string]any, error) {
+	var data map[string]any
+	err := c.Send(ctx, http.MethodPost, "/auth/"+entity+"/otp/request", nil, map[string]string{"email": email}, &data, false)
+	return data, err
+}
+
+func (c *Client) LoginOTP(ctx context.Context, entity, email, otp string) (map[string]any, error) {
+	var data map[string]any
+	err := c.Send(ctx, http.MethodPost, "/auth/"+entity+"/otp/login", nil, map[string]string{"email": email, "otp": otp}, &data, false)
+	if err != nil {
+		return nil, err
+	}
+	if tok, _ := data["token"].(string); tok != "" {
+		c.SetToken(tok)
+	}
+	c.setRefreshPath("/auth/" + entity + "/refresh")
+	return data, nil
+}
+
+func (c *Client) RequestVerification(ctx context.Context, entity, email string) (map[string]any, error) {
+	var data map[string]any
+	err := c.Send(ctx, http.MethodPost, "/auth/"+entity+"/verify-email/request", nil, map[string]string{"email": email}, &data, false)
+	return data, err
+}
+
+func (c *Client) ConfirmVerification(ctx context.Context, entity, token string) (map[string]any, error) {
+	var data map[string]any
+	err := c.Send(ctx, http.MethodPost, "/auth/"+entity+"/verify-email", nil, map[string]string{"token": token}, &data, false)
+	return data, err
+}
+
+func (c *Client) ConfirmVerificationGET(ctx context.Context, entity, token string) (string, error) {
+	q := url.Values{"token": {token}}
+	var html string
+	err := c.Send(ctx, http.MethodGet, "/auth/"+entity+"/verify-email", q, nil, &html, true)
+	return html, err
+}
+
+func (c *Client) RequestPasswordReset(ctx context.Context, entity, email string) (map[string]any, error) {
+	var data map[string]any
+	err := c.Send(ctx, http.MethodPost, "/auth/"+entity+"/password-reset/request", nil, map[string]string{"email": email}, &data, false)
+	return data, err
+}
+
+func (c *Client) ConfirmPasswordReset(ctx context.Context, entity, token, password string) (map[string]any, error) {
+	var data map[string]any
+	err := c.Send(ctx, http.MethodPost, "/auth/"+entity+"/password-reset", nil, map[string]string{"token": token, "password": password}, &data, false)
+	return data, err
+}
+
+func (c *Client) PasswordResetURL(entity, token string) string {
+	return c.apiURL("/auth/"+entity+"/password-reset") + "?token=" + url.QueryEscape(token)
+}
+
+func (c *Client) OAuthAuthorizeURL(entity, provider, redirectURI string) string {
+	u := c.apiURL("/auth/" + entity + "/oauth/authorize/" + provider)
+	if redirectURI != "" {
+		u += "?redirect_uri=" + url.QueryEscape(redirectURI)
+	}
+	return u
+}
+
+func (c *Client) OAuthProviders(ctx context.Context, entity string) (any, error) {
+	var data any
+	err := c.Send(ctx, http.MethodGet, "/auth/"+entity+"/oauth/providers", nil, nil, &data, false)
+	return data, err
+}
+
+func (c *Client) OAuthAccounts(ctx context.Context, entity string) (any, error) {
+	var data any
+	err := c.Send(ctx, http.MethodGet, "/auth/"+entity+"/oauth/accounts", nil, nil, &data, false)
+	return data, err
+}
+
+func (c *Client) OAuthLink(ctx context.Context, entity, provider string) (any, error) {
+	var data any
+	err := c.Send(ctx, http.MethodPost, "/auth/"+entity+"/oauth/link/"+provider, nil, nil, &data, false)
+	return data, err
+}
+
+func (c *Client) OAuthUnlink(ctx context.Context, entity, provider string) error {
+	return c.Send(ctx, http.MethodDelete, "/auth/"+entity+"/oauth/link/"+provider, nil, nil, nil, false)
+}
+
+func (c *Client) ListEntityAPIKeys(ctx context.Context, entity string) (any, error) {
+	var data any
+	err := c.Send(ctx, http.MethodGet, "/auth/"+entity+"/api-keys", nil, nil, &data, false)
+	return data, err
+}
+
+func (c *Client) CreateEntityAPIKey(ctx context.Context, entity string, body any) (map[string]any, error) {
+	var data map[string]any
+	err := c.Send(ctx, http.MethodPost, "/auth/"+entity+"/api-keys", nil, body, &data, false)
+	return data, err
+}
+
+func (c *Client) DeleteEntityAPIKey(ctx context.Context, entity, id string) error {
+	return c.Send(ctx, http.MethodDelete, "/auth/"+entity+"/api-keys/"+id, nil, nil, nil, false)
+}
+
+func (c *Client) RefreshAdmin(ctx context.Context) (map[string]any, error) {
+	var data map[string]any
+	err := c.Send(ctx, http.MethodPost, "/sys/admins/refresh", nil, nil, &data, false)
+	if err != nil {
+		return nil, err
+	}
+	if tok, _ := data["token"].(string); tok != "" {
+		c.SetToken(tok)
+	}
+	c.setRefreshPath("/sys/admins/refresh")
+	return data, nil
+}
+
+func (c *Client) LogoutAdmin(ctx context.Context) error {
+	err := c.Send(ctx, http.MethodPost, "/sys/admins/logout", nil, nil, nil, false)
+	c.SetToken("")
+	return err
+}
+
+func (c *Client) SetupAdmin(ctx context.Context, body any) (map[string]any, error) {
+	var data map[string]any
+	err := c.Send(ctx, http.MethodPost, "/sys/admins/setup", nil, body, &data, false)
+	return data, err
+}
+
+func (c *Client) ListAdmins(ctx context.Context) (any, error) {
+	var data any
+	err := c.Send(ctx, http.MethodGet, "/sys/admins", nil, nil, &data, false)
+	return data, err
+}
+
+func (c *Client) GetAdmin(ctx context.Context, id string) (map[string]any, error) {
+	var data map[string]any
+	err := c.Send(ctx, http.MethodGet, "/sys/admins/"+id, nil, nil, &data, false)
+	return data, err
+}
+
+func (c *Client) CreateAdmin(ctx context.Context, body any) (map[string]any, error) {
+	var data map[string]any
+	err := c.Send(ctx, http.MethodPost, "/sys/admins", nil, body, &data, false)
+	return data, err
+}
+
+func (c *Client) UpdateAdmin(ctx context.Context, id string, body any) (map[string]any, error) {
+	var data map[string]any
+	err := c.Send(ctx, http.MethodPatch, "/sys/admins/"+id, nil, body, &data, false)
+	return data, err
+}
+
+func (c *Client) DeleteAdmin(ctx context.Context, id string) error {
+	return c.Send(ctx, http.MethodDelete, "/sys/admins/"+id, nil, nil, nil, false)
 }
