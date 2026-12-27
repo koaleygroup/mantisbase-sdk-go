@@ -313,3 +313,95 @@ func TestFullListBatchMultipartAndFiles(t *testing.T) {
 		t.Fatal("expected 404")
 	}
 }
+
+func TestSysWrappers(t *testing.T) {
+	mux := http.NewServeMux()
+	ok := func(w http.ResponseWriter, data any) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": 200, "data": data, "error": ""})
+	}
+	mux.HandleFunc("/api/v1/schemas/posts", func(w http.ResponseWriter, r *http.Request) { ok(w, map[string]any{"name": "posts"}) })
+	mux.HandleFunc("/api/v1/metrics", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok 1")) })
+	mux.HandleFunc("/api/v1/sys/backups", func(w http.ResponseWriter, r *http.Request) { ok(w, []any{}) })
+	mux.HandleFunc("/api/v1/sys/backups/b1", func(w http.ResponseWriter, r *http.Request) { ok(w, map[string]any{"id": "b1"}) })
+	mux.HandleFunc("/api/v1/sys/logs", func(w http.ResponseWriter, r *http.Request) { ok(w, []any{}) })
+	mux.HandleFunc("/api/v1/sys/update", func(w http.ResponseWriter, r *http.Request) { ok(w, map[string]any{"available": false}) })
+	mux.HandleFunc("/api/v1/sys/api-keys", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			ok(w, map[string]any{"id": "k1"})
+			return
+		}
+		ok(w, []any{})
+	})
+	mux.HandleFunc("/api/v1/sys/api-keys/k1", func(w http.ResponseWriter, r *http.Request) { ok(w, map[string]any{}) })
+	mux.HandleFunc("/api/v1/sys/oauth/providers", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			ok(w, map[string]any{"id": "p1"})
+			return
+		}
+		ok(w, []any{})
+	})
+	mux.HandleFunc("/api/v1/sys/oauth/providers/p1", func(w http.ResponseWriter, r *http.Request) { ok(w, map[string]any{"id": "p1"}) })
+	mux.HandleFunc("/api/v1/sys/oauth/entity-config", func(w http.ResponseWriter, r *http.Request) { ok(w, map[string]any{"ok": true}) })
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	c := New(srv.URL)
+	ctx := context.Background()
+	if _, err := c.GetSchema(ctx, "posts"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.UpdateSchema(ctx, "posts", map[string]any{"has_api": true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.DeleteSchema(ctx, "posts"); err != nil {
+		t.Fatal(err)
+	}
+	metrics, err := c.Metrics(ctx)
+	if err != nil || metrics != "ok 1" {
+		t.Fatalf("metrics %v %s", err, metrics)
+	}
+	if _, err := c.ListBackups(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CreateBackup(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.GetBackup(ctx, "b1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Logs(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CheckUpdate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.ApplyUpdate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.ListAPIKeys(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CreateAPIKey(ctx, map[string]string{"name": "k"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.DeleteAPIKey(ctx, "k1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.ListOAuthProviders(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CreateOAuthProvider(ctx, map[string]string{"name": "google"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.PatchOAuthProvider(ctx, "p1", map[string]string{"name": "google"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.DeleteOAuthProvider(ctx, "p1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.EnableEntityOAuth(ctx, map[string]string{"entity": "users"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.DisableEntityOAuth(ctx, map[string]string{"entity": "users"}); err != nil {
+		t.Fatal(err)
+	}
+}

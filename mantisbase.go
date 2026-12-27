@@ -302,6 +302,115 @@ func (c *Client) ListSchemas(ctx context.Context) (any, error) {
 	return rec, err
 }
 
+func (c *Client) GetSchema(ctx context.Context, nameOrID string) (map[string]any, error) {
+	var rec map[string]any
+	err := c.Send(ctx, http.MethodGet, "/schemas/"+nameOrID, nil, nil, &rec, false)
+	return rec, err
+}
+
+func (c *Client) UpdateSchema(ctx context.Context, nameOrID string, body any) (map[string]any, error) {
+	var rec map[string]any
+	err := c.Send(ctx, http.MethodPatch, "/schemas/"+nameOrID, nil, body, &rec, false)
+	return rec, err
+}
+
+func (c *Client) DeleteSchema(ctx context.Context, nameOrID string) error {
+	return c.Send(ctx, http.MethodDelete, "/schemas/"+nameOrID, nil, nil, nil, false)
+}
+
+func (c *Client) Metrics(ctx context.Context) (string, error) {
+	var out string
+	err := c.Send(ctx, http.MethodGet, "/metrics", nil, nil, &out, true)
+	return out, err
+}
+
+func (c *Client) ListBackups(ctx context.Context) (any, error) {
+	var out any
+	err := c.Send(ctx, http.MethodGet, "/sys/backups", nil, nil, &out, false)
+	return out, err
+}
+
+func (c *Client) CreateBackup(ctx context.Context, body any) (any, error) {
+	if body == nil {
+		body = map[string]any{}
+	}
+	var out any
+	err := c.Send(ctx, http.MethodPost, "/sys/backups", nil, body, &out, false)
+	return out, err
+}
+
+func (c *Client) GetBackup(ctx context.Context, id string) (any, error) {
+	var out any
+	err := c.Send(ctx, http.MethodGet, "/sys/backups/"+id, nil, nil, &out, false)
+	return out, err
+}
+
+func (c *Client) Logs(ctx context.Context, query url.Values) (any, error) {
+	var out any
+	err := c.Send(ctx, http.MethodGet, "/sys/logs", query, nil, &out, false)
+	return out, err
+}
+
+func (c *Client) CheckUpdate(ctx context.Context) (any, error) {
+	var out any
+	err := c.Send(ctx, http.MethodGet, "/sys/update", nil, nil, &out, false)
+	return out, err
+}
+
+func (c *Client) ApplyUpdate(ctx context.Context) (any, error) {
+	var out any
+	err := c.Send(ctx, http.MethodPost, "/sys/update", nil, nil, &out, false)
+	return out, err
+}
+
+func (c *Client) ListAPIKeys(ctx context.Context) (any, error) {
+	var out any
+	err := c.Send(ctx, http.MethodGet, "/sys/api-keys", nil, nil, &out, false)
+	return out, err
+}
+
+func (c *Client) CreateAPIKey(ctx context.Context, body any) (map[string]any, error) {
+	var out map[string]any
+	err := c.Send(ctx, http.MethodPost, "/sys/api-keys", nil, body, &out, false)
+	return out, err
+}
+
+func (c *Client) DeleteAPIKey(ctx context.Context, id string) error {
+	return c.Send(ctx, http.MethodDelete, "/sys/api-keys/"+id, nil, nil, nil, false)
+}
+
+func (c *Client) ListOAuthProviders(ctx context.Context) (any, error) {
+	var out any
+	err := c.Send(ctx, http.MethodGet, "/sys/oauth/providers", nil, nil, &out, false)
+	return out, err
+}
+
+func (c *Client) CreateOAuthProvider(ctx context.Context, body any) (map[string]any, error) {
+	var out map[string]any
+	err := c.Send(ctx, http.MethodPost, "/sys/oauth/providers", nil, body, &out, false)
+	return out, err
+}
+
+func (c *Client) PatchOAuthProvider(ctx context.Context, id string, body any) (map[string]any, error) {
+	var out map[string]any
+	err := c.Send(ctx, http.MethodPatch, "/sys/oauth/providers/"+id, nil, body, &out, false)
+	return out, err
+}
+
+func (c *Client) DeleteOAuthProvider(ctx context.Context, id string) error {
+	return c.Send(ctx, http.MethodDelete, "/sys/oauth/providers/"+id, nil, nil, nil, false)
+}
+
+func (c *Client) EnableEntityOAuth(ctx context.Context, body any) (any, error) {
+	var out any
+	err := c.Send(ctx, http.MethodPost, "/sys/oauth/entity-config", nil, body, &out, false)
+	return out, err
+}
+
+func (c *Client) DisableEntityOAuth(ctx context.Context, body any) error {
+	return c.Send(ctx, http.MethodDelete, "/sys/oauth/entity-config", nil, body, nil, false)
+}
+
 func (c *Client) CreateMultipart(ctx context.Context, entity string, fields map[string]string, files map[string][]byte) (map[string]any, error) {
 	var buf bytes.Buffer
 	w := multipart.NewWriter(&buf)
