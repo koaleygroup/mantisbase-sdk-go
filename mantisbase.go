@@ -37,6 +37,7 @@ type Client struct {
 	mu          sync.RWMutex
 	token       string
 	refreshPath string
+	rt          *realtimeState
 }
 
 // New returns a client. Empty baseURL defaults to http://localhost:7070.
@@ -645,7 +646,11 @@ func (c *Client) SubscribeSSE(ctx context.Context, topics string, onEvent func(e
 	if tok := c.Token(); tok != "" {
 		req.Header.Set("Authorization", "Bearer "+tok)
 	}
-	resp, err := c.HTTPClient.Do(req)
+	httpClient := c.HTTPClient
+	if httpClient == nil || httpClient.Timeout > 0 {
+		httpClient = &http.Client{}
+	}
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return err
 	}
