@@ -172,6 +172,7 @@ func (c *Client) CloseRealtime() {
 	rt.clientID = ""
 	rt.handlers = map[string][]sseHandler{}
 	rt.mu.Unlock()
+	c.closeWS()
 }
 
 func (c *Client) CreateChannel(ctx context.Context, body any) (any, error) {

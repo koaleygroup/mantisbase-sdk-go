@@ -38,6 +38,7 @@ type Client struct {
 	token       string
 	refreshPath string
 	rt          *realtimeState
+	ws          *wsState
 }
 
 // New returns a client. Empty baseURL defaults to http://localhost:7070.
