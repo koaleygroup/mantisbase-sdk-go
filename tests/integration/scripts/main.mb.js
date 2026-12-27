@@ -1,6 +1,8 @@
-const helper = require("./helper");
-
 var lastHook = { entity: "", id: "", action: "" };
+
+function markerPrefix() {
+    return "sdk-hook";
+}
 
 app.router().addRoute("GET", "/api/v1/custom/health", function (req, res) {
     res.json(200, { status: "ok", source: "script" });
@@ -34,7 +36,7 @@ app.router().get("/api/v1/custom/protected", function (req, res) {
 }, middlewares.requireAdminAuth());
 
 app.router().get("/api/v1/custom/last-hook", function (req, res) {
-    res.json(200, { prefix: helper.markerPrefix(), hook: lastHook });
+    res.json(200, { prefix: markerPrefix(), hook: lastHook });
 });
 
 function onRecordCreated(entity, recordId) {
