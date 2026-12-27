@@ -12,6 +12,11 @@ jobs:
         with:
           go-version: "1.22"
       - run: go test ./...
+      - run: mkdir -p docs && go doc -all . > docs/api.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: godoc
+          path: docs
 
   integration:
     runs-on: ubuntu-latest

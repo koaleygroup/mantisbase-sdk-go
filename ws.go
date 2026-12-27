@@ -195,6 +195,7 @@ type wsState struct {
 	handlers map[string][]func(any)
 }
 
+// SubscribeWS opens /realtime/ws and registers a topic callback.
 func (c *Client) SubscribeWS(topic string, cb func(any)) (func(), error) {
 	if err := c.ensureWS(); err != nil {
 		return nil, err
@@ -211,6 +212,7 @@ func (c *Client) SubscribeWS(topic string, cb func(any)) (func(), error) {
 	return func() { c.UnsubscribeWS(topic) }, nil
 }
 
+// UnsubscribeWS removes WebSocket callbacks for a topic.
 func (c *Client) UnsubscribeWS(topic string) {
 	c.mu.Lock()
 	if c.ws != nil {
@@ -285,10 +287,12 @@ func (c *Client) syncWSTopics() error {
 	return c.ws.conn.sendText(string(b))
 }
 
+// WSAuth sends a WebSocket auth message with a token.
 func (c *Client) WSAuth(token string) error {
 	return c.sendWS(map[string]any{"type": "auth", "token": token})
 }
 
+// WSCreateChannel creates a custom channel over WebSocket.
 func (c *Client) WSCreateChannel(body map[string]any) error {
 	msg := map[string]any{"type": "channel.create"}
 	for k, v := range body {
@@ -297,6 +301,7 @@ func (c *Client) WSCreateChannel(body map[string]any) error {
 	return c.sendWS(msg)
 }
 
+// WSPublish publishes a custom-channel message over WebSocket.
 func (c *Client) WSPublish(name string, data any) error {
 	topic := name
 	if !strings.HasPrefix(topic, "ch:") {
@@ -305,6 +310,7 @@ func (c *Client) WSPublish(name string, data any) error {
 	return c.sendWS(map[string]any{"type": "channel.publish", "topic": topic, "data": data})
 }
 
+// WSDeleteChannel deletes a custom channel over WebSocket.
 func (c *Client) WSDeleteChannel(name string) error {
 	topic := name
 	if !strings.HasPrefix(topic, "ch:") {

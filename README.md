@@ -10,29 +10,56 @@ go get github.com/koaleygroup/mantisbase-sdk-go
 package main
 
 import (
-  "context"
-  "fmt"
-  mb "github.com/koaleygroup/mantisbase-sdk-go"
+	"context"
+	"fmt"
+	mb "github.com/koaleygroup/mantisbase-sdk-go"
 )
 
 func main() {
-  c := mb.New("http://localhost:7070")
-  h, _ := c.Health(context.Background())
-  fmt.Println(h["status"])
-  _, _ = c.LoginAdmin(context.Background(), "admin@example.com", "secret")
-  page, _ := c.List(context.Background(), "posts", mb.ListOptions{Limit: 20})
-  fmt.Println(len(page.Items))
+	c := mb.New("http://localhost:7070")
+	ctx := context.Background()
+
+	_, _ = c.LoginAdmin(ctx, "admin@example.com", "secret")
+	_, _ = c.Login(ctx, "users", "user@example.com", "secret")
+	_, _ = c.Refresh(ctx, "users")
+
+	page, _ := c.List(ctx, "posts", mb.ListOptions{Limit: 20, Filter: map[string]any{"status": "published"}, Expand: "author"})
+	fmt.Println(len(page.Items))
+
+	created, _ := c.CreateMultipart(ctx, "posts", map[string]string{"title": "Hello"}, map[string][]byte{"image": []byte("hello")})
+	_, _ = c.GetFile(ctx, "posts", fmt.Sprint(created["image"]))
+
+	settings, _ := c.GetSettings(ctx)
+	_, _ = c.SetSetting(ctx, "orgName", settings["orgName"])
+
+	c.Subscribe("posts", func(event string, data any) { fmt.Println(event, data) })
+	_, _ = c.SubscribeWS("posts", func(data any) { fmt.Println(data) })
+	_, _ = c.CreateChannel(ctx, map[string]any{"name": "room", "subscribe": "public"})
+	c.Subscribe("ch:room", func(event string, data any) { fmt.Println(data) })
+	_, _ = c.PublishChannel(ctx, "room", map[string]any{"text": "hello"})
+
+	var script map[string]any
+	_ = c.Send(ctx, "GET", "/api/v1/custom/health", nil, nil, &script, true)
 }
 ```
 
-HTTP uses `net/http`. Custom script routes: `Send(..., raw=true)`.
+HTTP uses `net/http` and a stdlib RFC 6455 WebSocket client. Tokens that expire within 30 seconds refresh automatically. Custom script routes should call `Send` with `raw=true`.
+
+## Docs
+
+```bash
+mkdir -p docs
+go doc -all . > docs/api.txt
+```
 
 ## Tests
 
 ```bash
 go test ./...
-go test -tags=integration ./...
+MB_INTEGRATION=1 go test -tags=integration ./...
 ```
+
+`MB_TEST_VERSION` pins the GitHub Release tag (default `v0.4.10`). `MB_TEST_BIN` can point at a local binary. Unit tests mock HTTP. Integration tests download a release unless `MB_TEST_BIN` is set.
 
 ## License
 

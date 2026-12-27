@@ -39,6 +39,7 @@ func (c *Client) Subscribe(topic string, cb sseHandler) func() {
 	return func() { c.Unsubscribe(topic) }
 }
 
+// Unsubscribe removes SSE callbacks for a topic and resyncs the subscription.
 func (c *Client) Unsubscribe(topic string) {
 	rt := c.realtime()
 	rt.mu.Lock()
@@ -162,6 +163,7 @@ func (c *Client) syncSSETopics(ctx context.Context) error {
 	return c.Send(ctx, http.MethodPost, "/realtime", nil, body, nil, false)
 }
 
+// CloseRealtime stops SSE and WebSocket sessions.
 func (c *Client) CloseRealtime() {
 	rt := c.realtime()
 	rt.mu.Lock()
@@ -175,18 +177,21 @@ func (c *Client) CloseRealtime() {
 	c.closeWS()
 }
 
+// CreateChannel creates a custom realtime channel.
 func (c *Client) CreateChannel(ctx context.Context, body any) (any, error) {
 	var out any
 	err := c.Send(ctx, http.MethodPost, "/realtime/channels", nil, body, &out, false)
 	return out, err
 }
 
+// PublishChannel publishes a message to a custom channel.
 func (c *Client) PublishChannel(ctx context.Context, name string, data any) (any, error) {
 	var out any
 	err := c.Send(ctx, http.MethodPost, "/realtime/channels/"+name, nil, map[string]any{"data": data}, &out, false)
 	return out, err
 }
 
+// DeleteChannel deletes a custom realtime channel.
 func (c *Client) DeleteChannel(ctx context.Context, name string) error {
 	return c.Send(ctx, http.MethodDelete, "/realtime/channels/"+name, nil, nil, nil, false)
 }
