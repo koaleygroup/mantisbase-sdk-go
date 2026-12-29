@@ -67,7 +67,7 @@ func startHarness(t *testing.T, disableScripting bool) *harness {
 	} else {
 		tag := os.Getenv("MB_TEST_VERSION")
 		if tag == "" {
-			tag = "v0.4.10"
+			tag = "v0.5.0-alpha.2"
 		}
 		asset := platformAsset(tag)
 		url := fmt.Sprintf("https://github.com/allankoechke/mantisbase/releases/download/%s/%s", tag, asset)

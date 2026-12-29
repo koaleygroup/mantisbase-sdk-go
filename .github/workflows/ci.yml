@@ -29,5 +29,5 @@ jobs:
       - run: go test -tags=integration ./...
         env:
           MB_INTEGRATION: "1"
-          MB_TEST_VERSION: v0.4.10
+          MB_TEST_VERSION: v0.5.0-alpha.2
 
