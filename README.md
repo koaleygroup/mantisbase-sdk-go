@@ -38,6 +38,11 @@ func main() {
 	c.Subscribe("ch:room", func(event string, data any) { fmt.Println(data) })
 	_, _ = c.PublishChannel(ctx, "room", map[string]any{"text": "hello"})
 
+	// Admin only
+	_, _ = c.ListChannels(ctx)
+	_, _ = c.CheckRule(ctx, mb.RuleCheckRequest{Expr: "@auth.id == @req.body.owner"})
+	_, _ = c.ListEntityAPIKeysForUser(ctx, "users", "USER_ID")
+
 	var script map[string]any
 	_ = c.Send(ctx, "GET", "/api/v1/custom/health", nil, nil, &script, true)
 }

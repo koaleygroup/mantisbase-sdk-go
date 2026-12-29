@@ -126,6 +126,65 @@ func TestRemainingPublicMethods(t *testing.T) {
 	}
 }
 
+func TestRuleCheckChannelsAndUserKeys(t *testing.T) {
+	var gotURL, gotMethod, gotBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		gotURL, gotMethod, gotBody = r.URL.RequestURI(), r.Method, string(raw)
+		switch r.URL.Path {
+		case "/api/v1/rules/check":
+			remainingOK(w, map[string]any{
+				"valid": false,
+				"diagnostics": []any{
+					map[string]any{"severity": "error", "message": "bad", "start": 3, "fix": nil},
+					map[string]any{"severity": "hint", "message": "try", "fix": map[string]any{"title": "Use ==", "replacement": "=="}},
+				},
+				"catalog": []any{map[string]any{"name": "size", "method": true}},
+				"schema":  map[string]any{"auth": map[string]any{}},
+			})
+		case "/api/v1/realtime/channels":
+			remainingOK(w, []any{map[string]any{"name": "room", "topic": "ch:room", "owner_id": "u1", "publish": "owner", "subscribers": 2}})
+		default:
+			remainingOK(w, []any{})
+		}
+	}))
+	defer srv.Close()
+	c := New(srv.URL)
+	ctx := context.Background()
+
+	res, err := c.CheckRule(ctx, RuleCheckRequest{Expr: "@record.owner ==", Record: true, Fields: []RuleCheckField{{Name: "owner", Type: "string"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotMethod != http.MethodPost || gotURL != "/api/v1/rules/check" {
+		t.Fatalf("request %s %s", gotMethod, gotURL)
+	}
+	if gotBody != `{"expr":"@record.owner ==","record":true,"fields":[{"name":"owner","type":"string"}]}` {
+		t.Fatalf("body %s", gotBody)
+	}
+	if res.Valid || len(res.Diagnostics) != 2 || res.Diagnostics[0].Start != 3 || res.Diagnostics[0].Fix != nil {
+		t.Fatalf("result %#v", res)
+	}
+	if res.Diagnostics[1].Fix == nil || res.Diagnostics[1].Fix.Replacement != "==" || !res.Catalog[0].Method {
+		t.Fatalf("result %#v", res)
+	}
+
+	channels, err := c.ListChannels(ctx)
+	if err != nil || gotMethod != http.MethodGet || gotURL != "/api/v1/realtime/channels" {
+		t.Fatalf("channels %v %s %s", err, gotMethod, gotURL)
+	}
+	if len(channels) != 1 || channels[0].OwnerID != "u1" || channels[0].Subscribers != 2 {
+		t.Fatalf("channels %#v", channels)
+	}
+
+	if _, err := c.ListEntityAPIKeys(ctx, "users"); err != nil || gotURL != "/api/v1/auth/users/api-keys" {
+		t.Fatalf("keys %v %s", err, gotURL)
+	}
+	if _, err := c.ListEntityAPIKeysForUser(ctx, "users", "u 1"); err != nil || gotURL != "/api/v1/auth/users/api-keys?user_id=u+1" {
+		t.Fatalf("user keys %v %s", err, gotURL)
+	}
+}
+
 func TestRemainingPublicMethodsFail(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(401)
@@ -194,6 +253,9 @@ func TestRemainingPublicMethodsFail(t *testing.T) {
 		func() error { _, err := c.GetSchema(ctx, "posts"); return err },
 		func() error { _, err := c.UpdateSchema(ctx, "posts", map[string]any{}); return err },
 		func() error { return c.DeleteSchema(ctx, "posts") },
+		func() error { _, err := c.CheckRule(ctx, RuleCheckRequest{Expr: "@auth.id != null"}); return err },
+		func() error { _, err := c.ListChannels(ctx); return err },
+		func() error { _, err := c.ListEntityAPIKeysForUser(ctx, "users", "u1"); return err },
 		func() error { _, err := c.ListBackups(ctx); return err },
 		func() error { _, err := c.CreateBackup(ctx, nil); return err },
 		func() error { _, err := c.GetBackup(ctx, "b1"); return err },

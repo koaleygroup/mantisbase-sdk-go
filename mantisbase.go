@@ -342,6 +342,71 @@ func (c *Client) DeleteSchema(ctx context.Context, nameOrID string) error {
 	return c.Send(ctx, http.MethodDelete, "/schemas/"+nameOrID, nil, nil, nil, false)
 }
 
+// RuleCheckField describes an entity field offered to an access rule expression.
+type RuleCheckField struct {
+	Name string `json:"name"`
+	Type string `json:"type,omitempty"`
+}
+
+// RuleCheckRequest is the input for CheckRule.
+type RuleCheckRequest struct {
+	Expr string `json:"expr"`
+	// Record allows @record, as file rules and the get, update, and delete entity rules do.
+	Record bool `json:"record"`
+	// Fields are suggested on @req.body and @record.
+	Fields []RuleCheckField `json:"fields,omitempty"`
+	// UserFields are suggested on @auth.user.
+	UserFields []RuleCheckField `json:"userFields,omitempty"`
+}
+
+// RuleFix is a suggested replacement for a diagnostic range.
+type RuleFix struct {
+	Title       string `json:"title"`
+	Start       int    `json:"start"`
+	End         int    `json:"end"`
+	Replacement string `json:"replacement"`
+}
+
+// RuleDiagnostic is one finding in a checked expression. Start and End are UTF-16 code unit offsets.
+type RuleDiagnostic struct {
+	Severity string   `json:"severity"`
+	Code     string   `json:"code"`
+	Message  string   `json:"message"`
+	Start    int      `json:"start"`
+	End      int      `json:"end"`
+	Line     int      `json:"line"`
+	Column   int      `json:"column"`
+	Fix      *RuleFix `json:"fix"`
+}
+
+// RuleCatalogEntry documents a method or function available to expressions.
+type RuleCatalogEntry struct {
+	Name      string `json:"name"`
+	Method    bool   `json:"method"`
+	Signature string `json:"signature"`
+	Receiver  string `json:"receiver"`
+	Returns   string `json:"returns"`
+	Doc       string `json:"doc"`
+}
+
+// RuleCheckResult is the outcome of CheckRule. Schema holds the context variables available to the expression.
+type RuleCheckResult struct {
+	Valid       bool               `json:"valid"`
+	Diagnostics []RuleDiagnostic   `json:"diagnostics"`
+	Catalog     []RuleCatalogEntry `json:"catalog"`
+	Schema      map[string]any     `json:"schema"`
+}
+
+// CheckRule checks a custom access rule expression. Admin token required.
+// Invalid expressions return Valid false with diagnostics, not an error.
+func (c *Client) CheckRule(ctx context.Context, req RuleCheckRequest) (*RuleCheckResult, error) {
+	var out RuleCheckResult
+	if err := c.Send(ctx, http.MethodPost, "/rules/check", nil, req, &out, false); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // Metrics returns the raw Prometheus text from GET /metrics.
 func (c *Client) Metrics(ctx context.Context) (string, error) {
 	var out string
@@ -906,14 +971,24 @@ func (c *Client) OAuthUnlink(ctx context.Context, entity, provider string) error
 	return c.Send(ctx, http.MethodDelete, "/auth/"+entity+"/oauth/link/"+provider, nil, nil, nil, false)
 }
 
-// ListEntityAPIKeys lists API keys for the current entity user.
+// ListEntityAPIKeys lists API keys for the current entity user. Admins see every key for the entity.
 func (c *Client) ListEntityAPIKeys(ctx context.Context, entity string) (any, error) {
+	return c.ListEntityAPIKeysForUser(ctx, entity, "")
+}
+
+// ListEntityAPIKeysForUser lists one user's API keys. Non-admin callers may only pass their own id.
+// An empty userID applies no filter.
+func (c *Client) ListEntityAPIKeysForUser(ctx context.Context, entity, userID string) (any, error) {
+	var q url.Values
+	if userID != "" {
+		q = url.Values{"user_id": {userID}}
+	}
 	var data any
-	err := c.Send(ctx, http.MethodGet, "/auth/"+entity+"/api-keys", nil, nil, &data, false)
+	err := c.Send(ctx, http.MethodGet, "/auth/"+entity+"/api-keys", q, nil, &data, false)
 	return data, err
 }
 
-// CreateEntityAPIKey creates an API key for the current entity user.
+// CreateEntityAPIKey creates an API key for the current entity user. Admins must pass user_id in body.
 func (c *Client) CreateEntityAPIKey(ctx context.Context, entity string, body any) (map[string]any, error) {
 	var data map[string]any
 	err := c.Send(ctx, http.MethodPost, "/auth/"+entity+"/api-keys", nil, body, &data, false)

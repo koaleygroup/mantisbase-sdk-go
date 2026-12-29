@@ -276,6 +276,80 @@ func TestLiveSuite(t *testing.T) {
 		t.Fatal("no channel message")
 	})
 
+	t.Run("list channels", func(t *testing.T) {
+		if _, err := c.CreateChannel(ctx, map[string]any{"name": "listed", "publish": "owner", "subscribe": "public"}); err != nil {
+			if apiErrStatus(err) == 404 {
+				t.Skip(err)
+			}
+			t.Fatal(err)
+		}
+		defer func() { _ = c.DeleteChannel(ctx, "listed") }()
+		channels, err := c.ListChannels(ctx)
+		if err != nil {
+			if s := apiErrStatus(err); s == 404 || s == 405 {
+				t.Skip(err)
+			}
+			t.Fatal(err)
+		}
+		for _, ch := range channels {
+			if ch.Name == "listed" {
+				if ch.Topic != "ch:listed" || ch.Publish != "owner" || ch.Subscribers != 0 {
+					t.Fatalf("channel %#v", ch)
+				}
+				return
+			}
+		}
+		t.Fatalf("channel not listed %#v", channels)
+	})
+
+	t.Run("rule check", func(t *testing.T) {
+		good, err := c.CheckRule(ctx, RuleCheckRequest{Expr: "@auth.id == @req.body.owner", Fields: []RuleCheckField{{Name: "owner", Type: "string"}}})
+		if err != nil {
+			if s := apiErrStatus(err); s == 404 || s == 405 {
+				t.Skip(err)
+			}
+			t.Fatal(err)
+		}
+		if !good.Valid || len(good.Catalog) == 0 {
+			t.Fatalf("good rule %#v", good)
+		}
+		bad, err := c.CheckRule(ctx, RuleCheckRequest{Expr: "@auth.id =="})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bad.Valid || len(bad.Diagnostics) == 0 || bad.Diagnostics[0].Severity != "error" {
+			t.Fatalf("bad rule %#v", bad)
+		}
+	})
+
+	t.Run("api keys by user", func(t *testing.T) {
+		ids := []string{}
+		for _, email := range []string{"keys-1@example.com", "keys-2@example.com"} {
+			user, err := c.Create(ctx, "users", map[string]any{"email": email, "password": "user-pass-1", "name": "K"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := user["id"].(string)
+			key, err := c.CreateEntityAPIKey(ctx, "users", map[string]any{"user_id": id, "label": "sdk"})
+			if err != nil || key["user_id"] != id {
+				t.Skipf("admin-managed user keys are not available on this server: %v", err)
+			}
+			ids = append(ids, id)
+		}
+		listed, err := c.ListEntityAPIKeysForUser(ctx, "users", ids[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys, _ := listed.([]any)
+		if len(keys) != 1 || keys[0].(map[string]any)["user_id"] != ids[0] {
+			t.Fatalf("user keys %#v", listed)
+		}
+		all, err := c.ListEntityAPIKeys(ctx, "users")
+		if err != nil || !containsText(stringify(all), ids[1]) {
+			t.Fatalf("all keys %v %#v", err, all)
+		}
+	})
+
 	t.Run("admin crud", func(t *testing.T) {
 		created, err := c.CreateAdmin(ctx, map[string]any{"email": "second-admin@example.com", "password": "sdk-test-password-2"})
 		if err != nil {

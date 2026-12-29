@@ -177,6 +177,24 @@ func (c *Client) CloseRealtime() {
 	c.closeWS()
 }
 
+// RealtimeChannel describes an in-memory channel. Publish and Subscribe are public, auth, or owner.
+type RealtimeChannel struct {
+	Name        string `json:"name"`
+	Topic       string `json:"topic"`
+	OwnerEntity string `json:"owner_entity"`
+	OwnerID     string `json:"owner_id"`
+	Publish     string `json:"publish"`
+	Subscribe   string `json:"subscribe"`
+	Subscribers int    `json:"subscribers"`
+}
+
+// ListChannels lists every in-memory realtime channel. Admin token required.
+func (c *Client) ListChannels(ctx context.Context) ([]RealtimeChannel, error) {
+	var out []RealtimeChannel
+	err := c.Send(ctx, http.MethodGet, "/realtime/channels", nil, nil, &out, false)
+	return out, err
+}
+
 // CreateChannel creates a custom realtime channel.
 func (c *Client) CreateChannel(ctx context.Context, body any) (any, error) {
 	var out any
